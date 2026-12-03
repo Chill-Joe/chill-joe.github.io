@@ -175,13 +175,36 @@ for(let i=0;i<NTRIALS;i++){
 assert.deepEqual(errors,[]);
 });
 
-test('긴축 계기판은 긴축 결과에서만 보이고 연도와 생활비는 실제 결산값을 쓴다',()=>{
+test('결산 결과에 맞게 계기판 바늘·명판·예산이 함께 바뀐다',()=>{
  const ui=form();
- ui.set({year:2030,s:'7억',q:'3억',jar:'9000만'});
- const lean=ui.submit();
- assert.equal(ui.dom.leanGauge.hidden,false);
- assert.match(lean.headline,/2031/);
- ui.click('inflate');assert.equal(ui.snapshot().monthly,'153만 7,500 원');
- ui.fill('jar','0원');ui.submit();assert.equal(ui.dom.leanGauge.hidden,true);
- ui.set({s:'8억',q:'4억',jar:'9000만'});ui.submit();assert.equal(ui.dom.leanGauge.hidden,true);
+ const scenarios=[
+  [{s:'7억',q:'3억',jar:'9000만'},'lean','긴축 생활','150만 원'],
+  [{s:'200만',q:'100만',jar:'0'},'shortfall','생활비 부족','150만 원'],
+  [{s:'5억',q:'2억',jar:'150만'},'emergency','비상 생존','150만 원'],
+  [{s:'7억 4,200만',q:'3억 1,800만',jar:'9000만'},'normal','정상 생활','250만 원'],
+  [{s:'8억',q:'4억',jar:'9000만'},'travel','세계 여행 가능','250만 원']
+ ];
+ for(const [fields,state,label,monthly] of scenarios){
+  ui.set({year:2030,...fields});
+  const output=ui.submit();
+  assert.equal(output.visible,true);
+  assert.equal(ui.dom.settlementGauge.dataset.state,state);
+  assert.equal(output.headline,'2031년 · '+label);
+  assert.equal(ui.dom.dialBudget.textContent,'월 생활비 목표 '+monthly);
+ }
+ ui.fill('travel','600만');
+ assert.equal(ui.snapshot().headline,'2031년 · 여행비 배정');
+ assert.equal(ui.dom.settlementGauge.dataset.state,'travel');
+ ui.fill('travel','');assert.equal(ui.snapshot().headline,'2031년 · 세계 여행 가능');
+ ui.click('inflate');assert.equal(ui.dom.dialBudget.textContent,'월 생활비 목표 256만 2,500 원');
+ ui.fill('year',2031);assert.equal(ui.submit().headline,'2032년 · 세계 여행 가능');
+ ui.fill('jar','');assert.equal(ui.submit().visible,false);
+});
+test('모든 판정은 같은 계기판 위에서 다른 위치를 가리킨다',()=>{
+ const angles=new Map([...source.matchAll(/data-state="(\w+)"\] \{--angle:(-?\d+)deg/g)].map(m=>[m[1],Number(m[2])]));
+ assert.equal(angles.size,5);
+ const positions=['shortfall','emergency','lean','normal','travel'].map(k=>angles.get(k));
+ assert(positions.every((v,i)=>i===0||positions[i-1]<v));
+ assert(positions[2]<0 && positions[3]===0 && positions[4]>0);
+ assert(fs.existsSync(path.join(__dirname,'..','assets','settlement-dial.webp')));
 });
