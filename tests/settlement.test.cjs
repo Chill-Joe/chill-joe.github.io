@@ -45,7 +45,7 @@ function invariants(v,r) {
  if(fair!==entering)e.push('결산 재산 합계');
  if(r.spy+r.qqq!==r.rem||Math.abs(r.spy-.7*r.rem)>.50001)e.push('70:30 합계');
  if(r.ds+r.dq!==r.rem-r.stock)e.push('순매매 합계');
- if(r.jar<0||r.jar>r.upper)e.push('항아리 한도');
+ if(r.upper!==3*r.N||r.jar<0||r.jar>r.upper)e.push('항아리 한도');
  if(r.dream>r.cap||r.cap>r.travelLimit||r.dream>v.travel)e.push('여행 한도');
  if(!r.normal&&(r.stockRefill||r.cashRefill||r.cap))e.push('긴축 배분');
  if(r.available<=0&&r.stockLiving)e.push('손실 시 일반매도');
@@ -58,7 +58,7 @@ function invariants(v,r) {
 }
 
 const cases = require('./examples.json');
-assert.equal(new Set(cases.filter(row=>typeof row.id==='number').map(row=>row.id)).size,75);
+assert.equal(new Set(cases.filter(row=>typeof row.id==='number').flatMap(row=>[row.id,...(row.alsoCovers||[])])).size,75);
 for (const [index, row] of cases.entries()) {
  test('사례 '+row.id+' ('+index+')',()=>{
   const input = build(row.input);
@@ -161,7 +161,7 @@ for(const version of ['v1','v3']){
 test('10,000개 조합의 배분 및 잔액 보존',()=>{
 let state=571321;
 function random(max){state=(Math.imul(state,1664525)+1013904223)>>>0;return Math.floor(state/4294967296*max);}
-const NTRIALS=10000, errors=[],freq={normal:0,austere:0,emergency:0,travel:0,conflict:0};
+const NTRIALS=10000, errors=[],freq={normal:0,austere:0,emergency:0,travel:0};
 for(let i=0;i<NTRIALS;i++){
  const start=random(500001),deposit=random(70001),withdraw=random(Math.min(start+deposit,90000)+1);
  const d=random(12001),intr=random(3501),en=random(500001);
@@ -169,8 +169,19 @@ for(let i=0;i<NTRIALS;i++){
    flows:[['in','2026-01-15',deposit],['out','2026-09-20',withdraw]].filter(x=>x[2]>0)};
  const v=build(f),r=calc(v),e=invariants(v,r);
  if(r.normal)freq.normal++;else freq.austere++;
- if(r.emergency)freq.emergency++; if(r.cap>0)freq.travel++;if(r.conflict)freq.conflict++;
+ if(r.emergency)freq.emergency++; if(r.cap>0)freq.travel++;
  if(e.length)errors.push({i,e});
 }
 assert.deepEqual(errors,[]);
+});
+
+test('긴축 계기판은 긴축 결과에서만 보이고 연도와 생활비는 실제 결산값을 쓴다',()=>{
+ const ui=form();
+ ui.set({year:2030,s:'7억',q:'3억',jar:'9000만'});
+ const lean=ui.submit();
+ assert.equal(ui.dom.leanGauge.hidden,false);
+ assert.match(lean.headline,/2031/);
+ ui.click('inflate');assert.equal(ui.snapshot().monthly,'153만 7,500 원');
+ ui.fill('jar','0원');ui.submit();assert.equal(ui.dom.leanGauge.hidden,true);
+ ui.set({s:'8억',q:'4억',jar:'9000만'});ui.submit();assert.equal(ui.dom.leanGauge.hidden,true);
 });
