@@ -290,3 +290,12 @@ test('잭팟 계기판은 여행 가능 상태에만 표시된다',()=>{
  assert.match(source,/\.settlement-gauge\[data-state="travel"\] \.dial-hub\{display:none\}/);
  assert(fs.statSync(path.join(__dirname,'..','assets','settlement-jackpot.webp')).size>0);
 });
+
+test('네 가지 추가 결산 이미지는 해당 상태에서만 표시된다',()=>{
+ for(const state of ['normal','lean','emergency','shortfall']){
+  assert(source.includes('class="outcome-face '+state+'-face" src="assets/settlement-'+state+'.webp"'));
+  assert(source.includes('.settlement-gauge[data-state="'+state+'"] .'+state+'-face{display:block}'));
+  assert(fs.statSync(path.join(__dirname,'..','assets','settlement-'+state+'.webp')).size>0);
+ }
+ assert(source.includes('.outcome-face{display:none;'));
+});
