@@ -233,3 +233,52 @@ test('모든 판정은 같은 계기판 위에서 다른 위치를 가리킨다'
  assert(positions[2]<0 && positions[3]===0 && positions[4]>0);
  assert(source.includes('assets/settlement-dial.webp'));
 });
+
+test('승인된 여행 가능 결산 보고서: 항아리 변화와 1월 자금 합계',()=>{
+ const ui=form();
+ ui.set({year:2026,initial:'505554.20',s0:'353887.94',q0:'151666.26',s:'381143.63',q:'167207.91',jar:'62291.34',jar0:'62328.60',jarReason:'SGOV',dividend:'2427.55',interest:'2277.47'});
+ ui.click('inflate');const r=ui.submit();
+ const text=id=>ui.dom[id].children.map(x=>x.textContent).join(' ');
+ assert.equal(ui.dom.reportTitle.textContent,'🎉 2026년 결산을 축하드립니다!');
+ assert.match(text('reportIntro'),/\$47,502\.36/);
+ assert.match(text('reportLiving'),/물가상승률 2\.5%를 반영하여 매달 \$1,774\.63/);
+ assert.match(text('reportTravel'),/\$4,389\.29/);
+ assert.match(text('reportJar'),/SGOV 가격 변동으로 \$37\.26 줄어/);
+ assert.match(text('reportJar'),/\$1,595\.34를 추가로 채웁니다/);
+ assert.match(text('reportJar'),/\$63,886\.68/);
+ assert.match(text('reportTasks'),/\$22,890\.90/);
+ assert.match(text('reportTasks'),/\$18,185\.88/);
+ const items=ui.dom.reportTasks.children.filter(x=>x.tagName==='ul').flatMap(x=>x.children.map(y=>y.textContent));
+ assert(items.includes('SPY $10,027.67 매도'));
+ assert(items.includes('QQQ $8,158.21 매도'));
+ assert(items.includes('1년 치 생활비 $21,295.56 별도 보관'));
+ assert(items.includes('항아리에 $1,595.34 충전'));
+ assert.equal(r.orders['결산 후 주식자산'],'$530,165.66');
+ ui.set({jar0:'',jarReason:''});ui.submit();
+ assert.doesNotMatch(text('reportJar'),/가격 변동|시작한 항아리/);
+ ui.set({jar0:'oops'});assert.equal(ui.submit().visible,false);
+});
+test('다섯 시나리오별 보고서와 비상 상황 수치, 무단 추정 없음',()=>{
+ const ui=usdForm();
+ const cases=[
+  [{s:'800000',q:'400000',jar:'90000'},'축하드립니다','여행비',''],
+  [{s:'742000',q:'318000',jar:'90000'},'축하드립니다','정상 생활비',''],
+  [{s:'630000',q:'270000',jar:'90000'},'마쳤습니다','항아리 덕분에',''],
+  [{s:'500000',q:'200000',jar:'1500'},'비상 생존','항아리에 남은 돈을 합쳐도',''],
+  [{s:'2000',q:'1000',jar:'0'},'생활비 부족','모두 매도해도','$15,000.00']
+ ];
+ for(const [values,title,phrase,shortfall] of cases){
+  ui.set({year:2026,...values});assert(ui.submit().visible);
+  assert(ui.dom.reportTitle.textContent.includes(title));
+  assert(ui.dom.reportIntro.children.map(x=>x.textContent).join(' ').includes(phrase));
+  if(shortfall)assert(ui.dom.reportLiving.children.map(x=>x.textContent).join(' ').includes(shortfall));
+  assert(!ui.dom.reportJar.children.map(x=>x.textContent).join(' ').includes('가격 변동'));
+ }
+});
+test('긴축 시나리오 내년 항아리 사용액과 남은 잔액',()=>{
+ const ui=form();ui.set({year:2026,initial:'505554.20',s0:'353887.94',q0:'151666.26',s:'318499.15',q:'136499.63',jar:'62291.34',jar0:'62328.60',jarReason:'SGOV',dividend:'2427.55',interest:'2277.47'});
+ ui.click('inflate');const r=ui.submit();assert.equal(r.monthly,'$1,064.78');assert.equal(r.travelCap,'$0.00');
+ const jar=ui.dom.reportJar.children.map(x=>x.textContent).join(' ');
+ assert.match(jar,/\$8,072\.34/);assert.match(jar,/\$54,219\.00/);assert.match(jar,/추가 주식 매도를 하지 않습니다/);
+ assert.match(ui.dom.reportIntro.children.map(x=>x.textContent).join(' '),/\$45,850\.40의 손실/);
+});

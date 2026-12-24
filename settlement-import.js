@@ -17,7 +17,7 @@
   const values=normalizeImport(d);
   for(const k of Object.keys(values))$(k).value=values[k];
   for(const key of ['dividend','interest','cashSpent','extra','rollover'])$(key).value='0';
-  $('flowrows').replaceChildren();$('initial').value='';$('travel').value='';years=0;submitted=false;$('result').hidden=true;$('error').hidden=true;hints();
+  $('flowrows').replaceChildren();$('jar0').value='';$('jarReason').value='';$('initial').value='';$('travel').value='';years=0;submitted=false;$('result').hidden=true;$('error').hidden=true;hints();
   const names={s0:'연초 SPY',q0:'연초 QQQ',s:'현재 SPY',q:'현재 QQQ',jar:'항아리'};
   const missing=Object.keys(values).filter(k=>values[k]==='').map(k=>names[k]);
   let msg=(importedFilename?'파일 불러오기 완료: '+importedFilename+'\n':'')+(d.mode==='demo'?'가상 시험자료':'실제 조회자료 · SPY/QQQ만 포함')+' / USD / '+(5-missing.length)+'개 항목 입력 완료';
