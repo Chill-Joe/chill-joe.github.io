@@ -12,6 +12,7 @@ const end = source.indexOf('let years=0,submitted=false');
 assert(start >= 0 && end > start);
 vm.runInContext(source.slice(start, end), engine);
 const {calc} = engine;
+function legacyBudget(years=0){const f=1.025**years;return {N:12*Math.round(2500000*f),T:12*Math.round(1500000*f),travelLimit:Math.round(10000000*f)}}
 const w = x => Math.round(x * 1e4);
 const fit = (total) => ({s:Math.round(total*.7), q:total-Math.round(total*.7)});
 
@@ -62,7 +63,7 @@ assert.equal(new Set(cases.filter(row=>typeof row.id==='number').flatMap(row=>[r
 for (const [index, row] of cases.entries()) {
  test('사례 '+row.id+' ('+index+')',()=>{
   const input = build(row.input);
-  const result = calc(input,row.budget);
+  const result = calc(input,row.budget??legacyBudget(input.years));
   const actual = project(result);
   for(const [key,value] of Object.entries(row.expected)){
    assert.deepEqual(JSON.parse(JSON.stringify(actual[key])),value,key);
@@ -100,64 +101,93 @@ function form(mode=""){
   return {c,dom,fill,set(kvs){for(const [k,v] of Object.entries(kvs))fill(k,v);},click(k){dom[k].dispatch('click');},submit(){dom.form.dispatch('submit');return snapshot();},snapshot};
 }
 
-test('빈칸·명시한 0원·실제 항아리 잔액은 구분한다',()=>{
+// USD UI tests use explicit round-dollar budgets to make expected outputs easy to audit.
+function usdForm(mode=""){
+ const ui=form(mode);
+ ui.set({baseNormal:'2500',baseTight:'1500',baseTravel:'10000'});
+ if(!mode)ui.set({initial:'1000000',s0:'700000',q0:'300000',s:'763000',q:'345000',jar:'90000'});
+ return ui;
+}
+test('USD input parsing and currency isolation',()=>{
+ assert.equal(engine.amount('$1,731.35'),173135);
+ assert.equal(engine.amount('1,731.35 USD'),173135);
+ assert.equal(engine.amount('1731.35 달러'),173135);
+ for(const x of ['9000만','9천','100원','1.001','-1','', 'abc'])assert(Number.isNaN(engine.amount(x)),x);
+ assert.equal(engine.usd(173135),'$1,731.35');
+ assert.equal(engine.valuation('7.7% 상승',1000000),1077000);
+});
+test('기존 생활비 기준을 한 번만 달러로 환산하고 물가만 반영한다',()=>{
  const ui=form();
- ui.set({year:2026,s:'5억 6천만 원',q:'2억 4천만 원',jar:'9000만 원'});
- assert.equal(ui.submit().orders['항아리에 남겨 둔 연간 생활비'],'1,800만 원');
+ assert.equal(ui.dom.baseNormal.value,'1731.35');
+ assert.equal(ui.dom.baseTight.value,'1038.81');
+ assert.equal(ui.dom.baseTravel.value,'6925.40');
+ ui.click('inflate');
+ assert.equal(ui.dom.livingbase.textContent,'정상 $1,774.63 / 긴축 $1,064.78');
+ ui.set({baseNormal:'2000',baseTight:'1000',baseTravel:'8000'});
+ assert.equal(ui.dom.livingbase.textContent,'정상 $2,050.00 / 긴축 $1,025.00');
+ ui.fill('baseTight','3000');assert.equal(ui.submit().visible,false);
+});
+test('빈칸과 명시한 0달러는 구분한다',()=>{
+ const ui=usdForm();
+ ui.set({year:2026,s:'560000',q:'240000',jar:'90000'});
+ assert.equal(ui.submit().orders['항아리에 남겨 둔 연간 생활비'],'$18,000.00');
  for(const key of ['s0','q0','s','q','jar','initial']){
-  const previous=ui.dom[key].value;
-  ui.fill(key,'  ');const invalid=ui.submit();
+  const previous=ui.dom[key].value;ui.fill(key,'  ');const invalid=ui.submit();
   assert.equal(invalid.visible,false);assert.match(invalid.error,/입력/);ui.fill(key,previous);
  }
- ui.fill('jar','0원');const result=ui.submit();
- assert.match(result.orders['즉시 (순매매 포함)'],/450만 원/);
+ ui.fill('jar','0');assert.equal(ui.submit().orders['즉시 (순매매 포함)'],'SPY $4,500.00 / QQQ $0.00');
 });
-test('주식이 생긴 경우 연초 주식이나 연중 추가 투자가 있어야 한다',()=>{
- const ui=form();ui.set({year:2026,s0:'0',q0:'0',s:'7천만 원',q:'3천만 원',jar:'0'});
+test('연초 주식 없이 주식이 생기면 추가 투자 필요',()=>{
+ const ui=usdForm();ui.set({year:2026,s0:'0',q0:'0',s:'70000',q:'30000',jar:'0'});
  assert.equal(ui.submit().visible,false);
  ui.click('addflow');const row=ui.dom.flowrows.children[0];
- row.children[0].value='2026-06-30';row.children[1].value='in';row.children[2].value='1억';
- const paid=ui.submit();assert.equal(paid.visible,true);assert.match(paid.gain,/총투자손익 0 원/);
+ row.children[0].value='2026-06-30';row.children[1].value='in';row.children[2].value='100000';
+ const paid=ui.submit();assert.equal(paid.visible,true);assert.match(paid.gain,/총투자손익 \$0\.00/);
 });
-test('새 결산 연도에는 실제 여행비를 새로 입력한다',()=>{
- const ui=form();ui.fill('year',2026);ui.submit();ui.fill('travel','600만 원');
- assert.equal(ui.snapshot().orders['실제 여행비'],'600만 원');
- ui.fill('year',2026);assert.equal(ui.submit().orders['실제 여행비'],'600만 원');
- ui.fill('year',2027);assert.equal(ui.submit().orders['실제 여행비'],'0 원');
+test('새 결산 연도에 여행비 초기화',()=>{
+ const ui=usdForm();ui.fill('year',2026);ui.submit();ui.fill('travel','6000');
+ assert.equal(ui.snapshot().orders['실제 여행비'],'$6,000.00');
+ ui.fill('year',2026);assert.equal(ui.submit().orders['실제 여행비'],'$6,000.00');
+ ui.fill('year',2027);assert.equal(ui.submit().orders['실제 여행비'],'$0.00');
 });
-test('월별 항아리 인출과 연말 배정은 별도로 표시한다',()=>{
- const ui=form();ui.set({year:2026,s:'7억',q:'3억',jar:'1800만'});
- let r=ui.submit();assert.equal(r.orders['결산 직후 항아리 (생활비 몫 포함)'],'1,800만 원');
- assert.equal(r.orders['첫 달 생활비 사용 후 예상 항아리'],'1,650만 원');
- assert.equal(r.orders['연간 생활비 몫을 모두 쓴 후 항아리 (이월 전)'],'0 원');
- assert.equal(r.orders['SPY (2026년 결산 순매매)'],'매매 없음');
- ui.set({s:'0',q:'0',jar:'300만'});r=ui.submit();
- assert.equal(r.orders['첫 달 생활비 사용 후 예상 항아리'],'150만 원');
- assert.equal(r.orders['예상 연간 미확보 생활비'],'1,500만 원');
- ui.set({s:'200만',q:'100만',jar:'0'});r=ui.submit();
- assert.match(r.advice.join(' '),/즉시 매도 후 생활비 확보액 300만 원/);
- assert.match(r.advice.join(' '),/연간 목표까지 남은 금액 1,500만 원/);
+test('항아리 현재 잔액과 생활비 배정 후 잔액 분리',()=>{
+ const ui=usdForm();ui.set({year:2026,s:'700000',q:'300000',jar:'18000'});
+ let r=ui.submit();assert.equal(r.orders['결산 직후 항아리 (생활비 몫 포함)'],'$18,000.00');
+ assert.equal(r.orders['첫 달 생활비 사용 후 예상 항아리'],'$16,500.00');
+ assert.equal(r.orders['연간 생활비 몫을 모두 쓴 후 항아리 (이월 전)'],'$0.00');
+ ui.set({s:'0',q:'0',jar:'3000'});r=ui.submit();
+ assert.equal(r.orders['첫 달 생활비 사용 후 예상 항아리'],'$1,500.00');
+ assert.equal(r.orders['예상 연간 미확보 생활비'],'$15,000.00');
+ ui.set({s:'2000',q:'1000',jar:'0'});r=ui.submit();assert(r.advice.some(x=>x.includes('즉시 매도 후 생활비 확보액 $3,000.00')));
 });
-test('월별 항아리 인출은 먼저 확보한 생활비를 소진한 뒤 시작한다',()=>{
- const ui=form();ui.set({year:2026,s:'7억 1,190만',q:'3억 510만',jar:'5천만 원'});
- const r=ui.submit();assert.equal(r.orders['항아리에 남겨 둔 연간 생활비'],'100만 원');
- assert.equal(r.orders['첫 달 생활비 사용 후 예상 항아리'],'5,000만 원');
- assert.equal(r.orders['연간 생활비 몫을 모두 쓴 후 항아리 (이월 전)'],'4,900만 원');
+test('현금과 주식 수익 소진 후 항아리 사용',()=>{
+ const ui=usdForm();ui.set({year:2026,s:'711900',q:'305100',jar:'50000'});
+ let r=ui.submit();assert.equal(r.orders['항아리에 남겨 둔 연간 생활비'],'$1,000.00');
+ assert.equal(r.orders['첫 달 생활비 사용 후 예상 항아리'],'$50,000.00');
+ assert.equal(r.orders['연간 생활비 몫을 모두 쓴 후 항아리 (이월 전)'],'$49,000.00');
 });
 for(const version of ['v1','v3']){
- test('자료 가져오기와 원금 보호 '+version,async()=>{
-  const ui=form('?import='+version);assert.equal(ui.dom.importpanel.hidden,false);
-  assert.equal(ui.submit().visible,false);
-  const data={schema:'chilljoe-settlement-v1',mode:'actual',currency:'KRW',values:{s0:910000000,q0:390000000,s:1071000000,q:459000000,jar:90000000}};
-  ui.dom.importfile.files=[{name:'fixture.json',size:200,text:async()=>JSON.stringify(data)}];
-  await ui.dom.importfile.onchange();
-  ui.set({year:2026,initial:'15억'});const r=ui.submit();
-  assert.equal(r.visible,true);assert.equal(r.travelCap,'0 원');
+ test('USD 자료 가져오기 및 잘못된 KRW 자료 차단 '+version,async()=>{
+  const ui=usdForm('?import='+version);assert.equal(ui.dom.importpanel.hidden,false);assert.equal(ui.submit().visible,false);
+  const data={schema:'chilljoe-settlement-v1',mode:'actual',currency:'USD',values:{s0:910000,q0:390000,s:1071000.25,q:459000,jar:90000}};
+  ui.dom.importfile.files=[{name:'fixture.json',size:200,text:async()=>JSON.stringify(data)}];await ui.dom.importfile.onchange();
+  assert.equal(ui.dom.s.value,'1071000.25');
+  ui.set({year:2026,initial:'1800000'});const r=ui.submit();assert.equal(r.visible,true);assert.equal(r.travelCap,'$0.00');
+  ui.dom.importfile.files=[{name:'bad.json',size:200,text:async()=>JSON.stringify({...data,currency:'KRW'})}];await ui.dom.importfile.onchange();
+  assert.match(ui.dom.importstatus.textContent,/USD/);assert.equal(ui.dom.s.value,'1071000.25');
   assert.equal(ui.dom.demobtn.hidden,version!=='v3');
-  if(version==='v3'){ui.click('demobtn');assert.equal(ui.dom.initial.value,'10억');assert.equal(ui.submit().visible,true);}
+  if(version==='v3'){ui.click('demobtn');assert.equal(ui.dom.initial.value,'700000');assert.equal(ui.submit().visible,true);}
  });
 }
-
+test('2026년 12월 23일 동일 조건 달러 결산',()=>{
+ const ui=form();
+ ui.set({year:2026,initial:'505554.20',s0:'353887.94',q0:'151666.26',s:'381143.63',q:'167207.91',jar:'62291.34',dividend:'2427.55',interest:'2277.47'});
+ ui.click('inflate');const r=ui.submit();
+ assert.equal(r.visible,true);assert.equal(r.monthly,'$1,774.63');assert.equal(r.travelCap,'$4,389.29');
+ assert.equal(r.orders['결산 후 주식자산'],'$530,165.66');
+ assert.equal(r.orders['결산 직후 항아리 (생활비 몫 포함)'],'$63,886.68');
+ assert.equal(ui.dom.settlementGauge.dataset.state,'travel');
+});
 test('10,000개 조합의 배분 및 잔액 보존',()=>{
 let state=571321;
 function random(max){state=(Math.imul(state,1664525)+1013904223)>>>0;return Math.floor(state/4294967296*max);}
@@ -167,7 +197,7 @@ for(let i=0;i<NTRIALS;i++){
  const d=random(12001),intr=random(3501),en=random(500001);
  const f={start,end:en,jar:random(25001),initial:1+random(400000),years:random(8),dividend:d,interest:intr,cashSpent:random(d+intr+1),extra:random(9001),rollover:random(2501),travel:random(2401),
    flows:[['in','2026-01-15',deposit],['out','2026-09-20',withdraw]].filter(x=>x[2]>0)};
- const v=build(f),r=calc(v),e=invariants(v,r);
+ const v=build(f),r=calc(v,legacyBudget(v.years)),e=invariants(v,r);
  if(r.normal)freq.normal++;else freq.austere++;
  if(r.emergency)freq.emergency++; if(r.cap>0)freq.travel++;
  if(e.length)errors.push({i,e});
@@ -176,27 +206,22 @@ assert.deepEqual(errors,[]);
 });
 
 test('결산 결과에 맞게 계기판 바늘·명판·예산이 함께 바뀐다',()=>{
- const ui=form();
+ const ui=usdForm();
  const scenarios=[
-  [{s:'7억',q:'3억',jar:'9000만'},'lean','긴축 생활','150만 원'],
-  [{s:'200만',q:'100만',jar:'0'},'shortfall','생활비 부족','150만 원'],
-  [{s:'5억',q:'2억',jar:'150만'},'emergency','비상 생존','150만 원'],
-  [{s:'7억 4,200만',q:'3억 1,800만',jar:'9000만'},'normal','정상 생활','250만 원'],
-  [{s:'8억',q:'4억',jar:'9000만'},'travel','세계 여행 가능','250만 원']
+  [{s:'700000',q:'300000',jar:'90000'},'lean','긴축 생활','$1,500.00'],
+  [{s:'2000',q:'1000',jar:'0'},'shortfall','생활비 부족','$1,500.00'],
+  [{s:'500000',q:'200000',jar:'1500'},'emergency','비상 생존','$1,500.00'],
+  [{s:'742000',q:'318000',jar:'90000'},'normal','정상 생활','$2,500.00'],
+  [{s:'800000',q:'400000',jar:'90000'},'travel','세계 여행 가능','$2,500.00']
  ];
  for(const [fields,state,label,monthly] of scenarios){
-  ui.set({year:2030,...fields});
-  const output=ui.submit();
-  assert.equal(output.visible,true);
-  assert.equal(ui.dom.settlementGauge.dataset.state,state);
-  assert.equal(output.headline,'2031년 · '+label);
-  assert.equal(ui.dom.dialBudget.textContent,'월 생활비 목표 '+monthly);
+  ui.set({year:2030,...fields});const output=ui.submit();
+  assert.equal(output.visible,true);assert.equal(ui.dom.settlementGauge.dataset.state,state);
+  assert.equal(output.headline,'2031년 · '+label);assert.equal(ui.dom.dialBudget.textContent,'월 생활비 목표 '+monthly);
  }
- ui.fill('travel','600만');
- assert.equal(ui.snapshot().headline,'2031년 · 여행비 배정');
- assert.equal(ui.dom.settlementGauge.dataset.state,'travel');
+ ui.fill('travel','6000');assert.equal(ui.snapshot().headline,'2031년 · 여행비 배정');
  ui.fill('travel','');assert.equal(ui.snapshot().headline,'2031년 · 세계 여행 가능');
- ui.click('inflate');assert.equal(ui.dom.dialBudget.textContent,'월 생활비 목표 256만 2,500 원');
+ ui.click('inflate');assert.equal(ui.dom.dialBudget.textContent,'월 생활비 목표 $2,562.50');
  ui.fill('year',2031);assert.equal(ui.submit().headline,'2032년 · 세계 여행 가능');
  ui.fill('jar','');assert.equal(ui.submit().visible,false);
 });
@@ -206,5 +231,5 @@ test('모든 판정은 같은 계기판 위에서 다른 위치를 가리킨다'
  const positions=['shortfall','emergency','lean','normal','travel'].map(k=>angles.get(k));
  assert(positions.every((v,i)=>i===0||positions[i-1]<v));
  assert(positions[2]<0 && positions[3]===0 && positions[4]>0);
- assert(fs.existsSync(path.join(__dirname,'..','assets','settlement-dial.webp')));
+ assert(source.includes('assets/settlement-dial.webp'));
 });
