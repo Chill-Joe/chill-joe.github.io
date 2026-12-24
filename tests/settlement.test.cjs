@@ -282,3 +282,11 @@ test('긴축 시나리오 내년 항아리 사용액과 남은 잔액',()=>{
  assert.match(jar,/\$8,072\.34/);assert.match(jar,/\$54,219\.00/);assert.match(jar,/추가 주식 매도를 하지 않습니다/);
  assert.match(ui.dom.reportIntro.children.map(x=>x.textContent).join(' '),/\$45,850\.40의 손실/);
 });
+
+test('잭팟 계기판은 여행 가능 상태에만 표시된다',()=>{
+ assert.match(source,/class="jackpot-face" src="assets\/settlement-jackpot\.webp"/);
+ assert.match(source,/\.jackpot-face\{display:none;/);
+ assert.match(source,/\.settlement-gauge\[data-state="travel"\] \.jackpot-face\{display:block\}/);
+ assert.match(source,/\.settlement-gauge\[data-state="travel"\] \.dial-hub\{display:none\}/);
+ assert(fs.statSync(path.join(__dirname,'..','assets','settlement-jackpot.webp')).size>0);
+});
